@@ -1,0 +1,45 @@
+# Build outputs and diagnostics
+[Bb]in/
+[Oo]bj/
+/artifacts/
+TestResults/
+*.binlog
+*.log
+*.err
+
+# IDE and Windows settings
+.vs/
+.idea/
+/.vscode/
+*.suo
+*.user
+*.rsuser
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+Thumbs.db
+Desktop.ini
+
+# Local inputs, settings and credentials
+/local/
+/settings.json
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+
+# Android SDK, emulator and probe artifacts
+.android/
+*.avd/
+*.qcow2
+local.properties
+adbkey
+adbkey.pub
+.emulator_console_auth_token
+*.apk
+*.aab
+*.jks
+*.keystore
