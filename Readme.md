@@ -12,13 +12,13 @@
 
 1. Run `dotnet run` with the .NET 8 Desktop Runtime installed, or open the published `AndroidImageCamera.exe`.
 2. Select an AVD. If SDK detection cannot find your installation, use **Browse SDK** and select the folder containing `emulator` and `platform-tools`.
-3. Choose independent sources for **Front camera** and **Rear camera**. Use **AVD default** to inherit a camera's Android Studio settings. Select **Host webcam** and choose a device from the list, or click **Refresh Webcams** after connecting one.
+3. Choose independent sources for **Front camera** and **Rear camera**. Use **AVD default** to inherit a camera's Android Studio settings. Select **Host webcam** and choose a device from the list, or click **Refresh Webcams** after connecting one. The emulator connects a host webcam to only one camera: when the rear camera uses a webcam, it skips the front camera's webcam, even a different one. If you choose **Host webcam** for one camera while the other camera uses it, the other camera switches to **AVD default**.
 4. Choose a JPG, JPEG, PNG, or BMP image. Click **Show on Front** or **Show on Rear** to direct the selected photo to that camera as a fixed image. Drag the photo in the preview to move it, or use **Zoom**, **Rotate 90°**, and **Reset**. **Recent Images** shows each file’s full path. Hover over a row to see a small thumbnail beside the pointer, or use **Open Recent** to select it.
 5. Click **Launch Emulator** and choose a boot mode. **Normal Boot** uses the AVD's default startup behavior, including Quick Boot where available. **Cold Boot** skips loading a saved snapshot and starts Android with the selected camera sources. Use **Restart Emulator** to apply camera source changes, fixed-image framing edits, or a new fixed image to a running AVD.
 
-With **Virtual scene (room)** on the rear camera, launch the AVD from the controller and open its rear camera. Framing edits and image selections update the dining room wall image while the camera is open. The front **Virtual scene (AVD)** uses the AVD’s configured `environment.ini` and requires emulator and AVD support for that feature. On a test AVD, use Android Studio’s **Show on Disk** action to find the AVD directory. A minimal `environment.ini` there with `version=1` and `scene.mode=imagefile:default.jpg` on separate lines uses the emulator’s bundled test image. [Android Emulator camera and boot options](https://developer.android.com/studio/run/emulator-commandline)
+With **Virtual scene (room)** on the rear camera, launch the AVD from the controller and open its rear camera. The **Wall** and **Table** panels show each surface's photo. Click a panel to edit its photo below: choose an image, open a recent one, drag, zoom, or rotate it. Clear a panel's check box to hide that photo. The wall photo is also the photo for fixed-image cameras. Edits update the dining room while the camera is open. The front **Virtual scene (AVD)** uses the AVD’s configured `environment.ini` and requires emulator and AVD support for that feature. On a test AVD, use Android Studio’s **Show on Disk** action to find the AVD directory. A minimal `environment.ini` there with `version=1` and `scene.mode=imagefile:default.jpg` on separate lines uses the emulator’s bundled test image. [Android Emulator camera and boot options](https://developer.android.com/studio/run/emulator-commandline)
 
-Enable **Fill wall (crop)** to cover the square rear wall frame. Drag to choose which edges to crop. The controller keeps the original file and stages the retained pixels as a lossless PNG. Clear the option and click **Reset** to show the full photo with the wall frame visible around it.
+Enable **Fill wall (crop)** to cover the square rear wall frame. The table always shows its whole framed photo. Drag to choose which edges to crop. The controller keeps the original file and stages the retained pixels as a lossless PNG. Clear the option and click **Reset** to show the full photo with the wall frame visible around it.
 
 The controller checks the installed emulator's help for the selected camera options. It stages a lossless PNG copy under `%LOCALAPPDATA%\AndroidEmulatorImageCameraController\CameraImages` and leaves the source image untouched. Identical staged PNGs share a cache entry. Cached copies can be removed after closing emulators that use them. **Restart Emulator** bypasses Quick Boot snapshots so it can apply the updated camera configuration.
 
@@ -29,7 +29,19 @@ The controller checks the installed emulator's help for the selected camera opti
 3. Open a camera app in the emulator and switch it to the rear camera.
 4. Focus the emulator window and hold **Shift**. Move the mouse to look around, use **W/A/S/D** to move, and use **Q/E** to change height.
 
-The selected image hangs on the dining room wall in the emulator's 3D scene. The doorway to the dining area is behind the starting viewpoint. You can also use the emulator's **Walk to image room** macro under **Extended controls → Record and Playback → Macro Playback** if your emulator ships with it. [Google's virtual scene controls](https://developers.google.com/ar/develop/java/emulator#control-the-virtual-scene)
+The wall photo hangs on the dining room wall and the table photo lies on the dining table in the emulator's 3D scene. The doorway to the dining area is behind the starting viewpoint. You can also use the emulator's **Walk to image room** macro under **Extended controls → Record and Playback → Macro Playback** if your emulator ships with it. [Google's virtual scene controls](https://developers.google.com/ar/develop/java/emulator#control-the-virtual-scene)
+
+### Full-HD host webcam
+
+The stock emulator offers a host webcam to Android at 1280×960 at most. When the device is in portrait, it also crops the webcam image from its left edge instead of its center, so you must turn the webcam to center your face. To fix both, create a side-by-side SDK folder with a patched copy of the emulator, then select that folder with **Browse SDK**:
+
+```powershell
+.\tools\Emulator1080p\New-Emulator1080p.ps1 -Destination D:\Dev\Sdk1080p
+```
+
+The script copies the installed emulator, changes its optional 1280×960 webcam size to 1920×1080, centers the webcam crop, and links the other SDK folders to the original installation, which stays unchanged. It supports the Windows x64 emulator 37.3.10 and stops without changes if the emulator differs. Run it again after updating the emulator. For a build from source, apply [camera-capture-windows-1080p.patch](tools/Emulator1080p/camera-capture-windows-1080p.patch) to `platform/external/qemu`.
+
+In portrait, Android receives a vertical slice of the landscape webcam image, about 607×1080 pixels of a 1920×1080 frame, and scales it up. Rotate the emulator to landscape to use the full webcam image.
 
 ### Running the tests
 

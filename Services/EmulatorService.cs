@@ -6,6 +6,11 @@ using AndroidImageCamera.Models;
 
 namespace AndroidImageCamera.Services;
 
+internal sealed record StagedImages(string? FixedImage, string? Wall, string? Table);
+
+// A photo shown on the virtual scene's table, with its own framing.
+internal sealed record PosterImage(string Path, ImageFraming Framing);
+
 internal sealed class EmulatorService(AndroidSdk sdk, ImageService images, ActivityLog log,
     Func<string, string[], Task<CommandResult>>? runCommand = null)
 {
@@ -92,10 +97,10 @@ internal sealed class EmulatorService(AndroidSdk sdk, ImageService images, Activ
         StartEmulatorAsync(avdName, imagePath, SingleCamera(cameraDirection, useVirtualScene), BootMode.WithoutSnapshot, framing);
 
     public Task<bool> StartEmulatorAsync(string avdName, string? imagePath, CameraConfiguration cameras, BootMode bootMode,
-        ImageFraming? framing = null, bool fillWall = false) =>
+        ImageFraming? framing = null, bool fillWall = false, bool showWall = true, PosterImage? table = null) =>
         RunExclusiveAsync(async () =>
         {
-            var preparedImage = await ValidateAndPrepareAsync(avdName, imagePath, cameras, framing, fillWall).ConfigureAwait(false);
+            var preparedImage = await ValidateAndPrepareAsync(avdName, imagePath, cameras, framing, fillWall, showWall, table).ConfigureAwait(false);
             return await StartCoreAsync(avdName, preparedImage, cameras, bootMode).ConfigureAwait(false);
         });
 
@@ -106,10 +111,10 @@ internal sealed class EmulatorService(AndroidSdk sdk, ImageService images, Activ
         RestartEmulatorAsync(avdName, imagePath, SingleCamera(cameraDirection, useVirtualScene), framing);
 
     public Task<bool> RestartEmulatorAsync(string avdName, string? imagePath, CameraConfiguration cameras,
-        ImageFraming? framing = null, bool fillWall = false) =>
+        ImageFraming? framing = null, bool fillWall = false, bool showWall = true, PosterImage? table = null) =>
         RunExclusiveAsync(async () =>
         {
-            var preparedImage = await ValidateAndPrepareAsync(avdName, imagePath, cameras, framing, fillWall).ConfigureAwait(false);
+            var preparedImage = await ValidateAndPrepareAsync(avdName, imagePath, cameras, framing, fillWall, showWall, table).ConfigureAwait(false);
             if (!await StopCoreAsync(avdName).ConfigureAwait(false))
                 throw new InvalidOperationException($"{avdName} is no longer connected. Use Launch Emulator.");
             return await StartCoreAsync(avdName, preparedImage, cameras, BootMode.WithoutSnapshot).ConfigureAwait(false);
@@ -119,7 +124,8 @@ internal sealed class EmulatorService(AndroidSdk sdk, ImageService images, Activ
         launchedProcesses.TryGetValue(avdName, out var runState) && runState.UseVirtualScene &&
         runState.Serial == serial && !runState.Exit.IsCompleted;
 
-    public Task<bool> UpdateSceneAsync(string avdName, string serial, string imagePath, ImageFraming framing, bool fillWall = false) =>
+    public Task<bool> UpdateSceneAsync(string avdName, string serial, string? imagePath, ImageFraming framing, bool fillWall = false,
+        bool showWall = true, PosterImage? table = null) =>
         RunExclusiveAsync(async () =>
         {
             if (!CanUpdateScene(avdName, serial))
@@ -127,10 +133,22 @@ internal sealed class EmulatorService(AndroidSdk sdk, ImageService images, Activ
             var devices = await GetRunningDevicesAsync().ConfigureAwait(false);
             if (!devices.Any(device => device.AvdName == avdName && device.Serial == serial && device.State == "device"))
                 return false;
-            var preparedImage = await images.PrepareAsync(imagePath, framing, fillWall).ConfigureAwait(false);
-            await adb.UpdateWallImageAsync(serial, preparedImage).ConfigureAwait(false);
+            var staged = await PreparePostersAsync(imagePath, framing, fillWall, showWall, table).ConfigureAwait(false);
+            // Clearing an unselected surface lets the wall and table options change while the camera is open.
+            await adb.UpdateSceneImageAsync(serial, "wall", staged.Wall).ConfigureAwait(false);
+            await adb.UpdateSceneImageAsync(serial, "table", staged.Table).ConfigureAwait(false);
             return true;
         });
+
+    private async Task<(string? Wall, string? Table)> PreparePostersAsync(string? imagePath, ImageFraming? framing, bool fillWall,
+        bool showWall, PosterImage? table)
+    {
+        // The wall frame is square, so Fill wall crops it; the table poster always shows its whole framed photo.
+        var wall = showWall && imagePath is not null
+            ? await images.PrepareAsync(imagePath, framing, fillWall).ConfigureAwait(false) : null;
+        var tablePoster = table is not null ? await images.PrepareAsync(table.Path, table.Framing).ConfigureAwait(false) : null;
+        return (wall, tablePoster);
+    }
 
     private async Task<bool> RunExclusiveAsync(Func<Task<bool>> action)
     {
@@ -145,8 +163,8 @@ internal sealed class EmulatorService(AndroidSdk sdk, ImageService images, Activ
         }
     }
 
-    private async Task<(string? FixedImage, string? Poster)> ValidateAndPrepareAsync(string avdName, string? imagePath,
-        CameraConfiguration cameras, ImageFraming? framing, bool fillWall)
+    private async Task<StagedImages> ValidateAndPrepareAsync(string avdName, string? imagePath,
+        CameraConfiguration cameras, ImageFraming? framing, bool fillWall, bool showWall, PosterImage? table)
     {
         if (!(await GetAvailableAvdsAsync().ConfigureAwait(false)).Contains(avdName, StringComparer.Ordinal))
             throw new InvalidOperationException("The selected AVD is unavailable. Refresh the AVD list.");
@@ -161,20 +179,16 @@ internal sealed class EmulatorService(AndroidSdk sdk, ImageService images, Activ
             if ((cameras.Front == CameraSource.Webcam && !webcams.Any(device => device.Id == cameras.FrontWebcam)) ||
                 (cameras.Rear == CameraSource.Webcam && !webcams.Any(device => device.Id == cameras.RearWebcam)))
                 throw new InvalidOperationException("A selected webcam is unavailable. Refresh webcams and select an available device.");
-            if (cameras.Front == CameraSource.Webcam && cameras.Rear == CameraSource.Webcam && cameras.FrontWebcam == cameras.RearWebcam)
-                throw new InvalidOperationException("Select a different webcam for each camera.");
+            if (cameras.UsesTwoWebcams)
+                throw new InvalidOperationException("The emulator can connect a host webcam to only one camera. Choose another source for the other camera.");
         }
-        if (imagePath is null || (!cameras.RequiresImage && !cameras.UsesRearScene))
-            return default;
-
-        var regular = cameras.RequiresImage || !fillWall
-            ? await images.PrepareAsync(imagePath, framing).ConfigureAwait(false) : null;
-        var poster = cameras.UsesRearScene && fillWall
-            ? await images.PrepareAsync(imagePath, framing, fillWall: true).ConfigureAwait(false) : regular;
-        return (cameras.RequiresImage ? regular : null, cameras.UsesRearScene ? poster : null);
+        var fixedImage = cameras.RequiresImage ? await images.PrepareAsync(imagePath!, framing).ConfigureAwait(false) : null;
+        var scene = cameras.UsesRearScene
+            ? await PreparePostersAsync(imagePath, framing, fillWall, showWall, table).ConfigureAwait(false) : default;
+        return new(fixedImage, scene.Wall, scene.Table);
     }
 
-    private async Task<bool> StartCoreAsync(string avdName, (string? FixedImage, string? Poster) imagePaths,
+    private async Task<bool> StartCoreAsync(string avdName, StagedImages imagePaths,
         CameraConfiguration cameras, BootMode bootMode)
     {
         if (launchedProcesses.TryGetValue(avdName, out var previous) && !previous.Exit.IsCompleted)
@@ -185,8 +199,8 @@ internal sealed class EmulatorService(AndroidSdk sdk, ImageService images, Activ
         if (existing.Any(device => device.AvdName is null))
             throw new InvalidOperationException("ADB could not identify a running emulator. Wait for it to connect and refresh devices.");
 
-        var arguments = BuildArguments(avdName, imagePaths, cameras, bootMode);
-        var stagedPaths = new[] { imagePaths.FixedImage, imagePaths.Poster }.OfType<string>().Distinct().ToArray();
+        var arguments = BuildLaunchArguments(avdName, imagePaths, cameras, bootMode);
+        var stagedPaths = new[] { imagePaths.FixedImage, imagePaths.Wall, imagePaths.Table }.OfType<string>().Distinct().ToArray();
         log.Write("Launch", $"emulator.exe {string.Join(' ', arguments)}");
         // The emulator's camera service splits mode values on spaces after parsing its command line.
         var firstImagePath = stagedPaths.FirstOrDefault();
@@ -306,14 +320,20 @@ internal sealed class EmulatorService(AndroidSdk sdk, ImageService images, Activ
         BuildArguments(avdName, (stagedImagePath, stagedImagePath), cameras, bootMode);
 
     internal static string[] BuildArguments(string avdName, (string? FixedImage, string? Poster) imagePaths,
-        CameraConfiguration cameras, BootMode bootMode)
+        CameraConfiguration cameras, BootMode bootMode) =>
+        BuildLaunchArguments(avdName, new StagedImages(imagePaths.FixedImage, imagePaths.Poster, null), cameras, bootMode);
+
+    internal static string[] BuildLaunchArguments(string avdName, StagedImages imagePaths, CameraConfiguration cameras, BootMode bootMode)
     {
         var arguments = new List<string> { $"@{avdName}" };
         var filename = Path.GetFileName(imagePaths.FixedImage);
         AddCamera("front", cameras.Front, cameras.FrontWebcam);
         AddCamera("back", cameras.Rear, cameras.RearWebcam);
-        if (cameras.UsesRearScene && Path.GetFileName(imagePaths.Poster) is { } poster)
-            arguments.AddRange(["-virtualscene-poster", $"wall={poster}"]);
+        // Staged images share one directory, which becomes the emulator's working directory.
+        if (cameras.UsesRearScene && Path.GetFileName(imagePaths.Wall) is { } wall)
+            arguments.AddRange(["-virtualscene-poster", $"wall={wall}"]);
+        if (cameras.UsesRearScene && Path.GetFileName(imagePaths.Table) is { } table)
+            arguments.AddRange(["-virtualscene-poster", $"table={table}"]);
         if (bootMode == BootMode.Cold)
             arguments.Add("-no-snapshot-load");
         if (bootMode == BootMode.WithoutSnapshot)

@@ -62,6 +62,12 @@
         <Setter Property="Background" Value="{StaticResource Accent}"/>
         <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
     </Style>
+    <Style x:Key="PosterTile" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Height" Value="96"/>
+        <Setter Property="Padding" Value="4"/>
+        <Setter Property="Background" Value="#E9EFF6"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
     <Style TargetType="Label">
         <Setter Property="Foreground" Value="{StaticResource Ink}"/>
         <Setter Property="FontWeight" Value="SemiBold"/>

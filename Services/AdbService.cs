@@ -27,12 +27,13 @@ internal sealed class AdbService(AndroidSdk sdk, ActivityLog log,
         return result.ExitCode == 0 && result.Output.Trim() == "1";
     }
 
-    public async Task UpdateWallImageAsync(string serial, string imagePath)
+    // Replaces a virtual scene poster ("wall" or "table"). A null path removes the poster.
+    public async Task UpdateSceneImageAsync(string serial, string poster, string? imagePath)
     {
-        var result = await RunAsync("-s", serial, "emu", "virtualscene-image", "wall", imagePath).ConfigureAwait(false);
+        var result = await RunAsync("-s", serial, "emu", "virtualscene-image", poster, imagePath ?? "").ConfigureAwait(false);
         var output = result.RequireSuccess("Updating the virtual scene image");
         if (!Lines(output).Contains("OK", StringComparer.Ordinal))
-            throw new InvalidOperationException($"The emulator rejected the wall image. {result.Diagnostics}");
+            throw new InvalidOperationException($"The emulator rejected the {poster} image. {result.Diagnostics}");
     }
 
     public async Task StopAsync(EmulatorDevice device)

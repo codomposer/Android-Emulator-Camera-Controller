@@ -34,6 +34,10 @@ internal sealed class MainViewModel : INotifyPropertyChanged
     private IReadOnlyList<EmulatorDevice> devices = [];
     private ImageItem? image;
     private ImageFraming framing = ImageFraming.Centered;
+    // The editor works on image and framing. The other poster's photo waits here until its panel is selected.
+    private ImageItem? otherImage;
+    private ImageFraming otherFraming = ImageFraming.Centered;
+    private bool editingTable;
     private bool updatingFraming;
     private string? selectedAvd;
     private CameraConfiguration cameras;
@@ -78,10 +82,10 @@ internal sealed class MainViewModel : INotifyPropertyChanged
             Front = Enum.IsDefined(cameras.Front) ? cameras.Front : CameraSource.AvdDefault,
             Rear = Enum.IsDefined(cameras.Rear) ? cameras.Rear : CameraSource.AvdDefault
         };
-        if (settings.Framing is { } saved && double.IsFinite(saved.X) && double.IsFinite(saved.Y) &&
-            double.IsFinite(saved.Zoom))
-            framing = new(Math.Clamp(saved.X, -1, 1), Math.Clamp(saved.Y, -1, 1),
-                Math.Clamp(saved.Zoom, 0.25, 3), saved.QuarterTurns % 4);
+        // Earlier versions allowed a webcam on both cameras, which the emulator cannot run.
+        cameras = ResolveSharedWebcam(cameras, CameraFacing.Rear);
+        framing = Restore(settings.Framing);
+        otherFraming = Restore(settings.TableFraming);
         foreach (var path in (settings.RecentImages ?? []).Where(path => !string.IsNullOrWhiteSpace(path))
                      .Distinct(StringComparer.OrdinalIgnoreCase).Take(12))
             RecentImages.Add(new(path));
@@ -96,8 +100,12 @@ internal sealed class MainViewModel : INotifyPropertyChanged
         ChooseImageCommand = new(ChooseImageAsync, () => IsIdle);
         OpenRecentCommand = new(() => SelectImageAsync(SelectedRecent!.Path), () => IsIdle && SelectedRecent is not null);
         RemoveRecentCommand = new(RemoveRecentAsync, () => IsIdle && SelectedRecent is not null);
-        ShowImageOnFrontCommand = new(() => ChangeCameraSourcesAsync(cameras.WithImageOn(CameraFacing.Front)), () => CanFrameImage);
-        ShowImageOnRearCommand = new(() => ChangeCameraSourcesAsync(cameras.WithImageOn(CameraFacing.Rear)), () => CanFrameImage);
+        ShowImageOnFrontCommand = new(() => ChangeCameraSourcesAsync(cameras.WithImageOn(CameraFacing.Front)),
+            () => CanFrameImage && !editingTable);
+        ShowImageOnRearCommand = new(() => ChangeCameraSourcesAsync(cameras.WithImageOn(CameraFacing.Rear)),
+            () => CanFrameImage && !editingTable);
+        EditWallCommand = new(() => { EditPoster(table: false); return Task.CompletedTask; }, () => IsIdle);
+        EditTableCommand = new(() => { EditPoster(table: true); return Task.CompletedTask; }, () => IsIdle);
         RefreshWebcamsCommand = new(() => RunAsync("Finding host webcams…", RefreshWebcamsAsync),
             () => IsIdle && SelectedAvd is not null && sdk?.HasEmulator == true);
         LaunchCommand = new(LaunchAsync, () => CanLaunch && RunningAvd is null && devices.All(device => device.AvdName is not null));
@@ -141,11 +149,11 @@ internal sealed class MainViewModel : INotifyPropertyChanged
     public bool RearUsesWebcam => cameras.Rear == CameraSource.Webcam;
     public bool FrontUsesEnvironment => cameras.Front == CameraSource.VirtualScene;
     public string CameraInstructions => cameras.UsesRearScene
-        ? "In the emulator, hold Shift and use the mouse and W/A/S/D to find the dining room wall."
+        ? "In the emulator, hold Shift and use the mouse and W/A/S/D to find the dining room wall and table."
         : "Restart the emulator to apply camera source changes.";
     public string WebcamStatus => FrontUsesWebcam || RearUsesWebcam
         ? webcams.Count == 0 ? "No host webcam found. Check Windows camera access and refresh." :
-            !WebcamSelectionValid ? "Select an available, different webcam for each webcam source." : ""
+            !WebcamSelectionValid ? "Select an available webcam." : ""
         : "";
     public string Version => $"v{typeof(MainViewModel).Assembly.GetName().Version!.ToString(3)}";
     public string SdkPath => sdk?.Root ?? "No Android SDK selected";
@@ -159,6 +167,15 @@ internal sealed class MainViewModel : INotifyPropertyChanged
         }
     }
     public DrawingImage? FramedPreview { get; private set; }
+    public DrawingImage? WallPreview { get; private set; }
+    public DrawingImage? TablePreview { get; private set; }
+    public bool EditingWall => !editingTable;
+    public bool EditingTable => editingTable;
+    private ImageItem? WallImage => editingTable ? otherImage : image;
+    private ImageFraming WallFraming => editingTable ? otherFraming : framing;
+    private ImageItem? TableImage => editingTable ? image : otherImage;
+    private ImageFraming TableFraming => editingTable ? framing : otherFraming;
+    private PosterImage? TablePoster => ShowOnTable && TableImage is { } table ? new(table.Path, TableFraming) : null;
     public BitmapSource? RecentHoverPreview
     {
         get => recentHoverPreview;
@@ -166,6 +183,17 @@ internal sealed class MainViewModel : INotifyPropertyChanged
     }
     public bool CanFrameImage => IsIdle && Image is not null;
     public bool ShowWallFit => cameras.UsesRearScene;
+    public bool ShowWallCrop => ShowWallFit && ShowOnWall;
+    public bool ShowOnWall
+    {
+        get => settings.ShowOnWall;
+        set => ChangePosters(value, settings.ShowOnTable);
+    }
+    public bool ShowOnTable
+    {
+        get => settings.ShowOnTable;
+        set => ChangePosters(settings.ShowOnWall, value);
+    }
     public bool FillWall
     {
         get => settings.FillWall;
@@ -180,7 +208,7 @@ internal sealed class MainViewModel : INotifyPropertyChanged
             QueueFramingUpdate();
         }
     }
-    public double MinimumImageZoom => ShowWallFit && FillWall ? 1 : 0.25;
+    public double MinimumImageZoom => !editingTable && ShowWallCrop && FillWall ? 1 : 0.25;
     public double ImageZoom
     {
         get => Math.Max(framing.Zoom, MinimumImageZoom);
@@ -191,7 +219,9 @@ internal sealed class MainViewModel : INotifyPropertyChanged
                 ChangeFraming(framing with { Zoom = zoom });
         }
     }
-    public string FramingInstructions => CanUpdateLive
+    public string FramingInstructions => editingTable
+        ? "Editing the table photo. Drag to move it, or choose an image for the table."
+        : CanUpdateLive
         ? "Drag the photo to move it in the open rear camera."
         : cameras.UsesRearScene
             ? "Drag to move the photo. Live framing starts when you launch the 3D scene from this app."
@@ -205,9 +235,9 @@ internal sealed class MainViewModel : INotifyPropertyChanged
     private bool WebcamSelectionValid =>
         (!FrontUsesWebcam || webcams.Any(device => device.Id == FrontWebcam)) &&
         (!RearUsesWebcam || webcams.Any(device => device.Id == RearWebcam)) &&
-        (!FrontUsesWebcam || !RearUsesWebcam || FrontWebcam != RearWebcam);
+        !cameras.UsesTwoWebcams;
     private bool CanLaunch => IsIdle && deviceStateKnown && cameraSupported && SelectedAvd is not null &&
-        (!cameras.RequiresImage || Image is not null) && WebcamSelectionValid;
+        (!cameras.RequiresImage || WallImage is not null) && WebcamSelectionValid;
     private bool CanUpdateLive => cameras.UsesRearScene && deviceStateKnown && SelectedAvd is { } avd &&
         RunningAvd is { State: "device" } device && emulator?.CanUpdateScene(avd, device.Serial) == true;
 
@@ -240,25 +270,25 @@ internal sealed class MainViewModel : INotifyPropertyChanged
     public CameraSource FrontCamera
     {
         get => cameras.Front;
-        set => _ = ChangeCameraSourcesAsync(cameras with { Front = value });
+        set => _ = ChangeCameraSourcesAsync(ResolveSharedWebcam(cameras with { Front = value }, CameraFacing.Front));
     }
 
     public CameraSource RearCamera
     {
         get => cameras.Rear;
-        set => _ = ChangeCameraSourcesAsync(cameras with { Rear = value });
+        set => _ = ChangeCameraSourcesAsync(ResolveSharedWebcam(cameras with { Rear = value }, CameraFacing.Rear));
     }
 
     public string? FrontWebcam
     {
         get => cameras.FrontWebcam;
-        set => ChangeWebcam(cameras with { FrontWebcam = value });
+        set => ChangeWebcam(cameras with { FrontWebcam = value }, CameraFacing.Front);
     }
 
     public string? RearWebcam
     {
         get => cameras.RearWebcam;
-        set => ChangeWebcam(cameras with { RearWebcam = value });
+        set => ChangeWebcam(cameras with { RearWebcam = value }, CameraFacing.Rear);
     }
 
     private Task ChangeCameraSourcesAsync(CameraConfiguration updated)
@@ -266,6 +296,8 @@ internal sealed class MainViewModel : INotifyPropertyChanged
         if (cameras == updated)
             return Task.CompletedTask;
         cameras = updated;
+        if (!cameras.UsesRearScene)
+            EditPoster(table: false);
         Save();
         cameraSupported = false;
         Notify(nameof(FrontCamera));
@@ -275,14 +307,20 @@ internal sealed class MainViewModel : INotifyPropertyChanged
         Notify(nameof(FrontUsesEnvironment));
         Notify(nameof(CameraInstructions));
         Notify(nameof(ShowWallFit));
+        Notify(nameof(ShowWallCrop));
         Notify(nameof(MinimumImageZoom));
         RefreshFraming();
         RefreshState();
         return emulator is null ? Task.CompletedTask : RunAsync("Checking camera sources…", CheckCameraAsync);
     }
 
-    private void ChangeWebcam(CameraConfiguration updated)
+    private void ChangeWebcam(CameraConfiguration updated, CameraFacing? keep = null)
     {
+        if (keep is { } chosen && ResolveSharedWebcam(updated, chosen) is var resolved && resolved != updated)
+        {
+            _ = ChangeCameraSourcesAsync(resolved);
+            return;
+        }
         if (cameras == updated)
             return;
         cameras = updated;
@@ -290,6 +328,49 @@ internal sealed class MainViewModel : INotifyPropertyChanged
         Notify(nameof(FrontWebcam));
         Notify(nameof(RearWebcam));
         RefreshState();
+    }
+
+    private CameraConfiguration ResolveSharedWebcam(CameraConfiguration updated, CameraFacing keep)
+    {
+        var resolved = updated.WithSingleWebcam(keep);
+        if (resolved != updated)
+            log.Write("Camera", $"{(keep == CameraFacing.Front ? "Rear" : "Front")} camera switched to AVD default. " +
+                "The emulator can connect a host webcam to only one camera.", LogLevel.Warning);
+        return resolved;
+    }
+
+    private void EditPoster(bool table)
+    {
+        if (table == editingTable)
+            return;
+        (image, otherImage) = (otherImage, image);
+        (framing, otherFraming) = (otherFraming, framing);
+        editingTable = table;
+        Notify(nameof(Image));
+        Notify(nameof(EditingWall));
+        Notify(nameof(EditingTable));
+        Notify(nameof(MinimumImageZoom));
+        RefreshFraming();
+        RefreshState();
+    }
+
+    private static ImageFraming Restore(ImageFraming? saved) =>
+        saved is { } value && double.IsFinite(value.X) && double.IsFinite(value.Y) && double.IsFinite(value.Zoom)
+            ? new(Math.Clamp(value.X, -1, 1), Math.Clamp(value.Y, -1, 1), Math.Clamp(value.Zoom, 0.25, 3), value.QuarterTurns % 4)
+            : ImageFraming.Centered;
+
+    private void ChangePosters(bool wall, bool table)
+    {
+        if (wall == settings.ShowOnWall && table == settings.ShowOnTable)
+            return;
+        settings.ShowOnWall = wall;
+        settings.ShowOnTable = table;
+        Notify(nameof(ShowOnWall));
+        Notify(nameof(ShowOnTable));
+        Notify(nameof(ShowWallCrop));
+        Notify(nameof(MinimumImageZoom));
+        RefreshFraming();
+        QueueFramingUpdate();
     }
 
     public RecentImage? SelectedRecent
@@ -316,6 +397,8 @@ internal sealed class MainViewModel : INotifyPropertyChanged
     public UiCommand RestartCommand { get; }
     public UiCommand ClearLogCommand { get; }
     public UiCommand RotateImageCommand { get; }
+    public UiCommand EditWallCommand { get; }
+    public UiCommand EditTableCommand { get; }
     public UiCommand ResetFramingCommand { get; }
 
     public async Task InitializeAsync()
@@ -330,6 +413,18 @@ internal sealed class MainViewModel : INotifyPropertyChanged
                     log.Write("Image", $"Could not restore the last image. {exception.Message}", LogLevel.Warning);
                 }
             }
+            if (settings.TableImage is { } tablePath)
+            {
+                try
+                {
+                    otherImage = await ImageService.LoadAsync(tablePath);
+                    RefreshFraming();
+                }
+                catch (Exception exception)
+                {
+                    log.Write("Image", $"Could not restore the table image. {exception.Message}", LogLevel.Warning);
+                }
+            }
 
             var detected = settings.AndroidSdkPath is { Length: > 0 } configured && Path.IsPathFullyQualified(configured)
                 ? new AndroidSdk(configured) : AndroidSdkService.Detect();
@@ -340,7 +435,7 @@ internal sealed class MainViewModel : INotifyPropertyChanged
                 return;
             }
             await ConfigureSdkAsync(detected);
-            if (settings.SelectedImage is not null && Image is null)
+            if (settings.SelectedImage is not null && WallImage is null)
                 SetStatus($"{actionStatus} The last image could not be opened. Choose another image.");
         });
         poll.Start();
@@ -369,6 +464,9 @@ internal sealed class MainViewModel : INotifyPropertyChanged
         Save();
         Notify(nameof(SdkPath));
         log.Write("SDK", $"SDK checked. Emulator {(sdk.HasEmulator ? "found" : "missing")}, ADB {(sdk.HasAdb ? "found" : "missing")}.");
+        if (!sdk.HasEmulator && File.Exists(Path.Combine(sdk.Root, "emulator.exe")))
+            log.Write("SDK", "This folder is an emulator folder, not an SDK folder. Select the folder that contains the emulator and platform-tools folders.",
+                LogLevel.Warning);
         await RefreshAvdsAsync();
         if (sdk.HasAdb)
             await RefreshDevicesAsync();
@@ -407,7 +505,7 @@ internal sealed class MainViewModel : INotifyPropertyChanged
             Avds.Count == 0 ? "No AVDs found. Create a virtual device in Android Studio and refresh." :
             !cameraSupported ? "The installed emulator does not advertise support for the selected camera sources." :
             !sdk.HasAdb ? "adb.exe is missing. Install Android SDK Platform-Tools." :
-            cameras.RequiresImage && Image is null ? "Choose a photo for the fixed-image camera." :
+            cameras.RequiresImage && WallImage is null ? "Choose a photo for the fixed-image camera." :
             RunningAvd is not null ? "Use Restart Emulator to apply the camera sources." : "Camera sources are ready.");
     }
 
@@ -415,8 +513,7 @@ internal sealed class MainViewModel : INotifyPropertyChanged
     {
         var current = await emulator!.GetWebcamsAsync(SelectedAvd!);
         var front = current.Any(device => device.Id == FrontWebcam) ? FrontWebcam : current.FirstOrDefault()?.Id;
-        var rear = current.Any(device => device.Id == RearWebcam) ? RearWebcam :
-            current.FirstOrDefault(device => !FrontUsesWebcam || device.Id != front)?.Id;
+        var rear = current.Any(device => device.Id == RearWebcam) ? RearWebcam : current.FirstOrDefault()?.Id;
         webcams = current;
         Notify(nameof(Webcams));
         ChangeWebcam(cameras with { FrontWebcam = front, RearWebcam = rear });
@@ -479,7 +576,8 @@ internal sealed class MainViewModel : INotifyPropertyChanged
         if (!string.Equals(Image?.Path, selected.Path, StringComparison.OrdinalIgnoreCase))
             framing = ImageFraming.Centered;
         Image = selected;
-        settings.SelectedImage = Image.Path;
+        if (editingTable && !ShowOnTable)
+            ShowOnTable = true;
         var previous = RecentImages.FirstOrDefault(item => item.Path.Equals(Image.Path, StringComparison.OrdinalIgnoreCase));
         if (previous is not null)
             RecentImages.Remove(previous);
@@ -487,7 +585,7 @@ internal sealed class MainViewModel : INotifyPropertyChanged
         if (RecentImages.Count > 12)
             RecentImages.RemoveAt(RecentImages.Count - 1);
         Save();
-        log.Write("Image", $"Selected {Image.FileName} ({Image.Details}).");
+        log.Write("Image", $"Selected {Image.FileName} ({Image.Details}){(editingTable ? " for the table" : "")}.");
         if (CanUpdateLive)
             QueueFramingUpdate();
         SetStatus(!cameras.RequiresImage && !cameras.UsesRearScene
@@ -513,8 +611,13 @@ internal sealed class MainViewModel : INotifyPropertyChanged
 
     private void RefreshFraming()
     {
-        FramedPreview = Image is { } selected ? ImageComposer.Preview(selected.Preview, framing, ShowWallFit && FillWall) : null;
+        var cropWall = ShowWallCrop && FillWall;
+        FramedPreview = Image is { } selected ? ImageComposer.Preview(selected.Preview, framing, !editingTable && cropWall) : null;
+        WallPreview = WallImage is { } wall ? ImageComposer.Preview(wall.Preview, WallFraming, cropWall) : null;
+        TablePreview = TableImage is { } table ? ImageComposer.Preview(table.Preview, TableFraming) : null;
         Notify(nameof(FramedPreview));
+        Notify(nameof(WallPreview));
+        Notify(nameof(TablePreview));
         Notify(nameof(ImageZoom));
         Notify(nameof(CanFrameImage));
         CommandManager.InvalidateRequerySuggested();
@@ -534,16 +637,20 @@ internal sealed class MainViewModel : INotifyPropertyChanged
             return;
         }
         Save();
-        if (!CanUpdateLive || Image is not { } selected)
+        if (!CanUpdateLive || (WallImage is null && TableImage is null))
             return;
         var service = emulator!;
-        var current = framing;
+        var wall = WallImage;
+        var wallFraming = WallFraming;
         var fillWall = FillWall;
+        var showWall = ShowOnWall;
+        var table = TablePoster;
         updatingFraming = true;
         try
         {
-            if (await service.UpdateSceneAsync(SelectedAvd!, RunningAvd!.Serial, selected.Path, current, fillWall) &&
-                IsIdle && CanUpdateLive && service == emulator && Image == selected && framing == current && FillWall == fillWall)
+            if (await service.UpdateSceneAsync(SelectedAvd!, RunningAvd!.Serial, wall?.Path, wallFraming, fillWall, showWall, table) &&
+                IsIdle && CanUpdateLive && service == emulator && WallImage == wall && WallFraming == wallFraming &&
+                FillWall == fillWall && ShowOnWall == showWall && TablePoster == table)
                 SetStatus("Camera framing updated.");
         }
         catch (Exception exception)
@@ -619,8 +726,8 @@ internal sealed class MainViewModel : INotifyPropertyChanged
             var status = operation switch
             {
                 Operation.Stop => await emulator!.StopEmulatorAsync(avd) ? "Emulator stopped." : "Emulator already disconnected.",
-                Operation.Restart => await emulator!.RestartEmulatorAsync(avd, Image?.Path, cameras, framing, FillWall) ? "Emulator restarted." : "Restart failed.",
-                _ => await emulator!.StartEmulatorAsync(avd, Image?.Path, cameras, bootMode, framing, FillWall) ? "Emulator is running." : "Launch failed."
+                Operation.Restart => await emulator!.RestartEmulatorAsync(avd, WallImage?.Path, cameras, WallFraming, FillWall, ShowOnWall, TablePoster) ? "Emulator restarted." : "Restart failed.",
+                _ => await emulator!.StartEmulatorAsync(avd, WallImage?.Path, cameras, bootMode, WallFraming, FillWall, ShowOnWall, TablePoster) ? "Emulator is running." : "Launch failed."
             };
             SetStatus(status);
         }
@@ -658,7 +765,10 @@ internal sealed class MainViewModel : INotifyPropertyChanged
     private void Save()
     {
         settings.RecentImages = RecentImages.Select(item => item.Path).ToList();
-        settings.Framing = framing;
+        settings.SelectedImage = WallImage?.Path;
+        settings.Framing = WallFraming;
+        settings.TableImage = TableImage?.Path;
+        settings.TableFraming = TableFraming;
         settings.Cameras = cameras;
         try { settingsStore.Save(settings); }
         catch (Exception exception) { log.Write("Settings", $"Could not save settings. {exception.Message}", LogLevel.Warning); }

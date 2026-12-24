@@ -118,6 +118,87 @@
                                 <Button DockPanel.Dock="Right" Content="Choose Image…" Command="{Binding ChooseImageCommand}"/>
                                 <TextBlock Text="Camera image" Style="{StaticResource SectionTitle}" Margin="0,0,8,0" VerticalAlignment="Center"/>
                             </DockPanel>
+                            <!-- Virtual scene posters: select a panel to edit its photo below. -->
+                            <Grid Margin="0,0,0,12">
+                                <Grid.Style>
+                                    <Style TargetType="Grid">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ShowWallFit}" Value="False">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <CheckBox Content="_Wall" IsChecked="{Binding ShowOnWall}" Margin="0,0,0,5"
+                                              ToolTip="Hang the wall photo in the dining room wall frame."/>
+                                    <Button Command="{Binding EditWallCommand}" AutomationProperties.Name="Edit wall photo"
+                                            ToolTip="Edit the wall photo">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource PosterTile}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding EditingWall}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                                        <Setter Property="Background" Value="#DCE8FA"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <Grid>
+                                            <TextBlock Text="No photo" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Normal">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Secondary}">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding WallPreview}" Value="{x:Null}">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <Image Source="{Binding WallPreview}" Stretch="Uniform"/>
+                                        </Grid>
+                                    </Button>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <CheckBox Content="_Table" IsChecked="{Binding ShowOnTable}" Margin="0,0,0,5"
+                                              ToolTip="Lay the table photo flat on the dining room table."/>
+                                    <Button Command="{Binding EditTableCommand}" AutomationProperties.Name="Edit table photo"
+                                            ToolTip="Edit the table photo">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource PosterTile}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding EditingTable}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                                        <Setter Property="Background" Value="#DCE8FA"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <Grid>
+                                            <TextBlock Text="No photo" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Normal">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Secondary}">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding TablePreview}" Value="{x:Null}">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <Image Source="{Binding TablePreview}" Stretch="Uniform"/>
+                                        </Grid>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
                             <Border Height="196" Background="#E9EFF6" CornerRadius="8" Padding="8" ClipToBounds="True">
                                 <Grid>
                                     <TextBlock Text="No image selected" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -162,7 +243,7 @@
                                 <CheckBox.Style>
                                     <Style TargetType="CheckBox">
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ShowWallFit}" Value="False">
+                                            <DataTrigger Binding="{Binding ShowWallCrop}" Value="False">
                                                 <Setter Property="Visibility" Value="Collapsed"/>
                                             </DataTrigger>
                                         </Style.Triggers>

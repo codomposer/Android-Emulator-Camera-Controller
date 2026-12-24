@@ -10,5 +10,9 @@ internal sealed class AppSettings
     public string? SelectedImage { get; set; }
     public ImageFraming? Framing { get; set; }
     public bool FillWall { get; set; }
+    public bool ShowOnWall { get; set; } = true;
+    public bool ShowOnTable { get; set; }
+    public string? TableImage { get; set; }
+    public ImageFraming? TableFraming { get; set; }
     public List<string> RecentImages { get; set; } = [];
 }

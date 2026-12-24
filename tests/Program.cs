@@ -93,6 +93,25 @@ internal static class Program
             .SequenceEqual([$"@{TargetAvd}", "-camera-front", "imagefile:photo.png", "-camera-back", "virtualscene",
                 "-virtualscene-poster", "wall=wall.png", "-no-snapshot-load"]),
             "Wall crop and front fixed image use separate staged files");
+        Check(EmulatorService.BuildLaunchArguments(TargetAvd, new StagedImages(null, "wall.png", "table.png"),
+            new(CameraSource.AvdDefault, CameraSource.VirtualScene), BootMode.Normal)
+            .SequenceEqual([$"@{TargetAvd}", "-camera-back", "virtualscene",
+                "-virtualscene-poster", "wall=wall.png", "-virtualscene-poster", "table=table.png"]),
+            "Rear scene can show the photo on the wall and the table");
+        Check(EmulatorService.BuildLaunchArguments(TargetAvd, new StagedImages(null, null, "table.png"),
+            new(CameraSource.AvdDefault, CameraSource.VirtualScene), BootMode.Normal)
+            .SequenceEqual([$"@{TargetAvd}", "-camera-back", "virtualscene", "-virtualscene-poster", "table=table.png"]),
+            "Rear scene can show the photo on the table only");
+        var shared = new CameraConfiguration(CameraSource.Webcam, CameraSource.Webcam, "webcam1", "webcam1");
+        Check(shared.WithSingleWebcam(CameraFacing.Rear) == shared with { Front = CameraSource.AvdDefault },
+            "Choosing a webcam for the rear camera moves the front webcam camera to its AVD default");
+        Check(shared.WithSingleWebcam(CameraFacing.Front) == shared with { Rear = CameraSource.AvdDefault },
+            "Choosing a webcam for the front camera moves the rear webcam camera to its AVD default");
+        var separate = shared with { FrontWebcam = "webcam0" };
+        Check(separate.WithSingleWebcam(CameraFacing.Rear) == separate with { Front = CameraSource.AvdDefault },
+            "Different webcams cannot run on both cameras either");
+        var single = new CameraConfiguration(CameraSource.AvdDefault, CameraSource.Webcam, RearWebcam: "webcam1");
+        Check(single.WithSingleWebcam(CameraFacing.Front) == single, "One webcam camera stays unchanged");
 
         var cache = new ImageService(Path.Combine(root, "Camera Cache"));
         foreach (var extension in new[] { "jpg", "jpeg", "png", "bmp" })

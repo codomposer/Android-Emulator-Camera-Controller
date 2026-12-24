@@ -16,6 +16,17 @@ internal sealed record CameraConfiguration(CameraSource Front, CameraSource Rear
         _ => throw new ArgumentOutOfRangeException(nameof(facing))
     };
 
+    public bool UsesTwoWebcams => Front == CameraSource.Webcam && Rear == CameraSource.Webcam;
+
+    // The emulator connects a host webcam to at most one camera: when the rear camera uses a webcam,
+    // it skips the front camera's webcam. The camera that was not just chosen falls back to its AVD default.
+    public CameraConfiguration WithSingleWebcam(CameraFacing keep) => !UsesTwoWebcams ? this : keep switch
+    {
+        CameraFacing.Front => this with { Rear = CameraSource.AvdDefault },
+        CameraFacing.Rear => this with { Front = CameraSource.AvdDefault },
+        _ => throw new ArgumentOutOfRangeException(nameof(keep))
+    };
+
     private static CameraSource WithoutFixedImage(CameraSource source) =>
         source == CameraSource.FixedImage ? CameraSource.AvdDefault : source;
 }
