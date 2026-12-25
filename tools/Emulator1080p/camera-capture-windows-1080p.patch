@@ -1,34 +1,40 @@
-Offer 1920x1080 webcam frames to the guest on Windows, and center rotated or
+Offer 1920x1080 and 3840x2160 webcam frames to the guest on Windows, and center rotated or
 aspect-ratio crops of webcam frames.
 
 Apply in platform/external/qemu (branch emu-main-dev). The guest camera HAL
 (device/generic/goldfish/hals/camera/list_qemu_cameras.cpp) uses the largest
-offered size as the sensor size, so no system image change is needed.
+offered size as the sensor size, so no system image change is needed. The list
+is the same for every webcam: remove {3840, 2160} if you use a 1080p webcam,
+otherwise its frames are scaled up to 4K.
 
+diff --git a/android/android-emu/android/camera/camera-capture-windows.cpp b/android/android-emu/android/camera/camera-capture-windows.cpp
+index e6e3c31..a0d7a14 100644
 --- a/android/android-emu/android/camera/camera-capture-windows.cpp
 +++ b/android/android-emu/android/camera/camera-capture-windows.cpp
-@@ -102,7 +102,7 @@
+@@ -102,7 +102,8 @@ static constexpr CameraFrameDim kRequiredDimensions[] = {{640, 480},
  // Extra dimensions that, if supported, improve the camera capture experience by
  // allowing photos to both preview and capture at the same resolution, so that
  // capture doesn't need to stop/start to take a photo.
 -static constexpr CameraFrameDim kExtraDimensions[] = {{1280, 960}};
-+static constexpr CameraFrameDim kExtraDimensions[] = {{1280, 960}, {1920, 1080}};
-
++static constexpr CameraFrameDim kExtraDimensions[] = {
++        {1280, 960}, {1920, 1080}, {3840, 2160}};
+ 
  struct CameraFormatMapping {
      GUID mfSubtype;
+diff --git a/android/android-emu/android/camera/camera-format-converters.c b/android/android-emu/android/camera/camera-format-converters.c
+index dbb0465..0029511 100644
 --- a/android/android-emu/android/camera/camera-format-converters.c
 +++ b/android/android-emu/android/camera/camera-format-converters.c
-@@ -2064,6 +2064,8 @@
+@@ -2064,6 +2064,8 @@ int convert_to_i420(const void* src_frame,
              crop_width = dst_width;
              crop_height = dst_height;
          }
 +        const int crop_x = (src_width > crop_width ? (src_width - crop_width) / 2 : 0) & ~1;
 +        const int crop_y = (src_height > crop_height ? (src_height - crop_height) / 2 : 0) & ~1;
+ 
          int result = ConvertToI420(src_frame,               // src_frame
                                     framebuffer_size,        // src_size
-                                    y_staging,               // dst_y
-@@ -2072,8 +2074,8 @@
-                                    u_staging,               // dst_u
+@@ -2073,8 +2075,8 @@ int convert_to_i420(const void* src_frame,
                                     dst_info.u_or_v_stride,  // dst_stride_u
                                     v_staging,               // dst_v
                                     dst_info.u_or_v_stride,  // dst_stride_v

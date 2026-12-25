@@ -31,7 +31,7 @@ The controller checks the installed emulator's help for the selected camera opti
 
 The wall photo hangs on the dining room wall and the table photo lies on the dining table in the emulator's 3D scene. The doorway to the dining area is behind the starting viewpoint. You can also use the emulator's **Walk to image room** macro under **Extended controls → Record and Playback → Macro Playback** if your emulator ships with it. [Google's virtual scene controls](https://developers.google.com/ar/develop/java/emulator#control-the-virtual-scene)
 
-### Full-HD host webcam
+### Full-HD and 4K host webcam
 
 The stock emulator offers a host webcam to Android at 1280×960 at most. When the device is in portrait, it also crops the webcam image from its left edge instead of its center, so you must turn the webcam to center your face. To fix both, create a side-by-side SDK folder with a patched copy of the emulator, then select that folder with **Browse SDK**:
 
@@ -41,7 +41,15 @@ The stock emulator offers a host webcam to Android at 1280×960 at most. When th
 
 The script copies the installed emulator, changes its optional 1280×960 webcam size to 1920×1080, centers the webcam crop, and links the other SDK folders to the original installation, which stays unchanged. It supports the Windows x64 emulator 37.3.10 and stops without changes if the emulator differs. Run it again after updating the emulator. For a build from source, apply [camera-capture-windows-1080p.patch](tools/Emulator1080p/camera-capture-windows-1080p.patch) to `platform/external/qemu`.
 
-In portrait, Android receives a vertical slice of the landscape webcam image, about 607×1080 pixels of a 1920×1080 frame, and scales it up. Rotate the emulator to landscape to use the full webcam image.
+For a 4K webcam, create a second SDK folder with `-MaxWebcamSize 4K`:
+
+```powershell
+.\tools\Emulator1080p\New-Emulator1080p.ps1 -Destination D:\Dev\Sdk4K -MaxWebcamSize 4K
+```
+
+It offers 3840×2160 and 1920×1080 to Android. The emulator offers the same sizes for every webcam, so use the 4K folder only with a 4K webcam, and the 1080p folder with a 1080p webcam. Otherwise the emulator scales the smaller image up to 4K. The camera app chooses the photo and video size, so select the largest size in its settings.
+
+In portrait, Android receives a vertical slice of the landscape webcam image, about 607×1080 pixels of a 1920×1080 frame or 1215×2160 pixels of a 3840×2160 frame, and scales it up. Rotate the emulator to landscape to use the full webcam image.
 
 ### Running the tests
 
@@ -504,6 +512,10 @@ Build:
 
 ```powershell
 dotnet build -c Release
+```
+
+```powershell
+dotnet publish AndroidImageCamera.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:DebugType=None
 ```
 
 Run:

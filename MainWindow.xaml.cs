@@ -13,6 +13,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // Open at the full usable height of the primary screen, above the taskbar.
+        var workArea = SystemParameters.WorkArea;
+        Height = workArea.Height;
+        Top = workArea.Top;
+        Left = workArea.Left + Math.Max(0, (workArea.Width - Width) / 2);
         var model = new MainViewModel(Dispatcher, () =>
         {
             var dialog = new BootOptionsWindow { Owner = this };

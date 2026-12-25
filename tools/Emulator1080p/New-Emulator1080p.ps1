@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-    Creates a side-by-side Android SDK folder whose emulator offers centered 1920x1080 webcam frames.
+    Creates a side-by-side Android SDK folder whose emulator offers centered 1920x1080 or 3840x2160 webcam frames.
 
 .DESCRIPTION
     The stock Android Emulator (37.3.10, Windows x64) has two webcam limitations:
 
     1. It offers host webcams to Android at 1280x960 at most. The script replaces the optional
        1280x960 size with 1920x1080 (kExtraDimensions in camera-capture-windows.cpp).
+       With -MaxWebcamSize 4K, it offers 3840x2160 instead, and 1920x1080 in place of 352x288.
     2. When it rotates and crops a webcam frame, for example while the device is in portrait,
        it crops from the top-left corner of the webcam image instead of its center
        (crop_x = crop_y = 0 in convert_to_i420, camera-format-converters.c). The script routes
@@ -20,13 +21,21 @@
     Select the destination folder with Browse SDK in the controller, or point ANDROID_SDK_ROOT at it.
     Run the script again after an emulator update.
 
+.PARAMETER MaxWebcamSize
+    1080p (default) or 4K. The emulator offers the same sizes for every webcam, so use 4K only
+    with a 4K webcam. The emulator scales a smaller webcam's image up to 4K.
+
 .EXAMPLE
     .\tools\Emulator1080p\New-Emulator1080p.ps1 -Destination D:\Dev\Sdk1080p
+
+.EXAMPLE
+    .\tools\Emulator1080p\New-Emulator1080p.ps1 -Destination D:\Dev\Sdk4K -MaxWebcamSize 4K
 #>
 [CmdletBinding()]
 param(
     [string]$SdkPath = (Join-Path $env:LOCALAPPDATA 'Android\Sdk'),
-    [Parameter(Mandatory)][string]$Destination
+    [Parameter(Mandatory)][string]$Destination,
+    [ValidateSet('1080p', '4K')][string]$MaxWebcamSize = '1080p'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,7 +53,8 @@ public static class EmulatorWebcamPatch {
     // kRequiredDimensions {640,480},{352,288},{320,240},{176,144},{1280,720}, followed by kExtraDimensions {1280,960}.
     static readonly byte[] SizeTable = Ints(640, 480, 352, 288, 320, 240, 176, 144, 1280, 720);
     static readonly byte[] OldSize = Ints(1280, 960);
-    static readonly byte[] NewSize = Ints(1920, 1080);
+    static readonly byte[] FullHd = Ints(1920, 1080);
+    static readonly byte[] UltraHd = Ints(3840, 2160);
 
     // mov dword [rsp+48h],0 ; mov dword [rsp+40h],0 ; mov rdx,rsi ; mov r9d,eax ; call ConvertToI420
     static readonly byte[] CallSite = Hex("C744244800000000C7442440000000004889F24189C1E8");
@@ -57,7 +67,7 @@ public static class EmulatorWebcamPatch {
         "448B542458" + "442B542468" + "7903" + "4531D2" + "41D1EA" + "4183E2FE" + "4489542448" +
         "448B5C2460" + "442B5C2470" + "7903" + "4531DB" + "41D1EB" + "4183E3FE" + "44895C2450" + "E9");
 
-    public static string Patch(byte[] data) {
+    public static string Patch(byte[] data, bool ultraHd) {
         int table = FindOne(data, SizeTable, "webcam size table");
         int size = table + SizeTable.Length;
         if (!Matches(data, size, OldSize)) throw new InvalidOperationException("The webcam size after the table is not 1280x960.");
@@ -88,7 +98,9 @@ public static class EmulatorWebcamPatch {
         for (int i = 0; i < stubLength; i++)
             if (data[stubOffset + i] != 0xCC) throw new InvalidOperationException("The space for the crop stub is in use.");
 
-        Array.Copy(NewSize, 0, data, size, NewSize.Length);
+        // The table has one optional entry. For 4K, 1920x1080 takes the place of 352x288 (the second entry).
+        Array.Copy(ultraHd ? UltraHd : FullHd, 0, data, size, FullHd.Length);
+        if (ultraHd) Array.Copy(FullHd, 0, data, table + 8, FullHd.Length);
         Array.Copy(Stub, 0, data, stubOffset, Stub.Length);
         Array.Copy(BitConverter.GetBytes((int)(target - (stubRva + (uint)stubLength))), 0, data, stubOffset + Stub.Length, 4);
         Array.Copy(BitConverter.GetBytes((int)(stubRva - (callRva + 5))), 0, data, callOffset + 1, 4);
@@ -129,7 +141,7 @@ if (-not $binaries) { throw 'No qemu-system-x86_64 binaries were found.' }
 $patched = @{}
 foreach ($binary in $binaries) {
     $data = [IO.File]::ReadAllBytes($binary.FullName)
-    try { $summary = [EmulatorWebcamPatch]::Patch($data) }
+    try { $summary = [EmulatorWebcamPatch]::Patch($data, $MaxWebcamSize -eq '4K') }
     catch { throw "$($binary.Name): $($_.Exception.InnerException.Message) This emulator version is not supported." }
     $patched[$binary.Name] = $data
     Write-Host "Prepared $($binary.Name): $summary"
